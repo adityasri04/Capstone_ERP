@@ -1,0 +1,18 @@
+{
+    "db": {
+        "host": "localhost",
+        "port": 3306,
+        "user": "root",
+        "password": "",
+        "database": "runestone"
+    },
+    "jwt": {
+        "secret": ""
+    },
+    "email": {
+        "resend_key": ""
+    },
+    "frontend": {
+        "url": "http://localhost:5173/"
+    }
+}

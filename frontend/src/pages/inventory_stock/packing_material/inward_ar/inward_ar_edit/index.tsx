@@ -1,0 +1,471 @@
+import { useParams, useNavigate } from "react-router-dom";
+import { useState, useEffect } from "react";
+import { toast } from "sonner";
+import { ArrowLeft } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import PurchaseOrderInwardForm from "@/components/forms/PurchaseOrderInwardForm";
+import { getInventoryById, updateInventoryEntry, getAllPurchaseOrders, getLocations, getVendors, getItems, getGRNByInventoryId, updateGRN, getPOItems } from "@/lib/api";
+
+interface InventoryData {
+  id: number;
+  name: string;
+  item_code: string;
+  quantity?: number;
+  inward_quantity?: number;
+  purchase_rate: number;
+  supplier_name: string;
+  inward_date: string;
+  inward_location: string;
+  supplier_batch_no: string;
+  self_batch_no: string;
+  note: string;
+  gst: number;
+  discount: number;
+  gross_amount: number;
+  approve_grn: string;
+  purchase_order_id?: string;
+}
+
+interface GRNData {
+  id: number;
+  grn_no: string;
+  grn_date: string;
+  purchase_order_no: string;
+  invoice_no: string;
+  supplier_name: string;
+  transporter_name: string;
+  approve_grn: 'yes' | 'no';
+  inventory_id: number;
+  ordered_qty: number;
+  recieved_qty: number;
+  rejected_qty: number;
+  po_item_id: number;
+}
+
+export default function PMInwardAREdit() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  
+  const [inventoryData, setInventoryData] = useState<InventoryData | null>(null);
+  const [grnData, setGrnData] = useState<GRNData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [purchaseOrders, setPurchaseOrders] = useState<any[]>([]);
+  const [poItems, setPOItems] = useState<any[]>([]);
+  const [locations, setLocations] = useState<any[]>([]);
+  const [suppliers, setSuppliers] = useState<any[]>([]);
+  const [items, setItems] = useState<any[]>([]);
+  const [loadingError, setLoadingError] = useState<string | null>(null);
+  const [loadingTimeout, setLoadingTimeout] = useState(false);
+
+  // Timeout effect for PO data loading
+  useEffect(() => {
+    if (inventoryData?.note === "PO_ENTRY" && !loadingError && (!purchaseOrders.length || !poItems.length)) {
+      const timeout = setTimeout(() => {
+        console.log("Loading timeout reached, showing form with warning");
+        setLoadingTimeout(true);
+      }, 10000); // 10 second timeout
+      
+      return () => clearTimeout(timeout);
+    }
+  }, [inventoryData?.note, loadingError, purchaseOrders.length, poItems.length]);
+
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        setLoading(true);
+        setLoadingError(null);
+        
+        // Fetch inventory data
+        const inventory = await getInventoryById(Number(id), 7); // item_type_id = 7 for Packing Material
+        console.log("=== INVENTORY DATA DEBUG ===");
+        console.log("Fetched inventory data:", inventory);
+        console.log("Inventory note field:", inventory?.note);
+        console.log("Note type:", typeof inventory?.note);
+        console.log("Note value:", JSON.stringify(inventory?.note));
+        console.log("Is PO entry?", inventory?.note === "PO_ENTRY");
+        console.log("Strict comparison:", inventory?.note === "PO_ENTRY");
+        console.log("Loose comparison:", inventory?.note == "PO_ENTRY");
+        console.log("=== END INVENTORY DATA DEBUG ===");
+        
+        if (!inventory) {
+          throw new Error("Inventory entry not found");
+        }
+        
+        setInventoryData(inventory);
+        
+        // Fetch all required data for both entry types
+        console.log("Fetching additional data...");
+        const [purchaseOrdersData, locationsData, suppliersData, itemsData] = await Promise.all([
+          getAllPurchaseOrders().catch(err => { console.error("Error fetching purchase orders:", err); return []; }),
+          getLocations().catch(err => { console.error("Error fetching locations:", err); return []; }),
+          getVendors().catch(err => { console.error("Error fetching vendors:", err); return []; }),
+          getItems({ item_type: 7 }).catch(err => { console.error("Error fetching items:", err); return []; })
+        ]);
+        
+        setPurchaseOrders(purchaseOrdersData);
+        setLocations(locationsData);
+        setSuppliers(suppliersData);
+        setItems(itemsData.map((item: any) => ({
+          id: item.id,
+          name: item.item_name,
+          item_code: item.item_code,
+          uom: item.unit_of_measurement,
+          purchase_rate: item.purchase_rate,
+          mrp: item.mrp,
+          gst: item.gst,
+          discount: item.discount
+        })));
+        
+        // If this is a PO entry, fetch GRN data and PO items
+        if (inventory?.note === "PO_ENTRY") {
+          console.log("=== PO-SPECIFIC DATA FETCHING DEBUG ===");
+          console.log("Fetching PO-specific data...");
+          
+          try {
+            console.log("Fetching GRN data first...");
+            const grn = await getGRNByInventoryId(Number(id)).catch(err => { 
+              console.error("Error fetching GRN:", err); 
+              return null; 
+            });
+            console.log("GRN data received:", grn);
+            setGrnData(grn);
+            
+            if (grn && grn.purchase_order_no) {
+              console.log("Purchase Order No from GRN:", grn.purchase_order_no);
+              console.log("Purchase Order No type:", typeof grn.purchase_order_no);
+              console.log("Fetching PO items for PO:", grn.purchase_order_no);
+              
+              try {
+                const poItemsData = await getPOItems(String(grn.purchase_order_no));
+                console.log("PO Items API call successful");
+                console.log("PO Items data received:", poItemsData);
+                console.log("PO Items data type:", typeof poItemsData);
+                console.log("PO Items data length:", Array.isArray(poItemsData) ? poItemsData.length : 'not an array');
+                
+                // Mark items as selected if they match the current inventory entry
+                const itemsWithSelection = (poItemsData || []).map((item: any) => ({
+                  ...item,
+                  selected: item.item_code === inventory.item_code || item.name === inventory.name
+                }));
+                
+                console.log("Items with selection state:", itemsWithSelection);
+                setPOItems(itemsWithSelection);
+              } catch (err) {
+                console.error("Error fetching PO items:", err);
+                console.error("Error details:", err);
+                setPOItems([]);
+              }
+              
+              // Also update the inventory data with the purchase order info from GRN
+              setInventoryData(prev => prev ? {
+                ...prev,
+                purchase_order_id: grn.purchase_order_no
+              } : null);
+            } else {
+              console.warn("No purchase order number found in GRN data");
+              setPOItems([]);
+              setLoadingError("No purchase order number found in GRN data");
+            }
+            console.log("PO data state updated");
+          } catch (poError) {
+            console.error("Error fetching PO-specific data:", poError);
+            // Don't throw here, just log the error and continue
+          }
+          console.log("=== END PO-SPECIFIC DATA FETCHING DEBUG ===");
+        }
+      } catch (error) {
+        console.error("Error fetching data:", error);
+        console.error("Error details:", error);
+        console.error("Error type:", typeof error);
+        console.error("Error response:", (error as any)?.response);
+        
+        // More robust error handling
+        let errorMessage = 'Unknown error';
+        if (error instanceof Error) {
+          errorMessage = error.message;
+        } else if ((error as any)?.response?.data?.message) {
+          errorMessage = (error as any).response.data.message;
+        } else if ((error as any)?.message) {
+          errorMessage = (error as any).message;
+        }
+        
+        console.error("Final error message:", errorMessage);
+        toast.error(`Failed to load entry data: ${errorMessage}`);
+        setLoadingError(errorMessage);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    if (id) {
+      fetchData();
+    }
+  }, [id]);
+
+  const handleFormSubmit = async (formData: any) => {
+    try {
+      // Determine if this is a PO entry or Material entry
+      const isPOEntry = inventoryData?.note === "PO_ENTRY";
+      
+      // Update inventory entry with different field mapping based on entry type
+      const inventoryUpdateData = isPOEntry ? {
+        // PO Entry fields (from PurchaseOrderInwardForm)
+        item_code: formData.item_code || inventoryData?.item_code,
+        quantity: formData.quantity || inventoryData?.quantity,
+        purchase_rate: formData.purchase_rate || inventoryData?.purchase_rate,
+        supplier_name: formData.supplier_name || inventoryData?.supplier_name,
+        inward_date: formData.inward_date || inventoryData?.inward_date,
+        inward_location: formData.inward_location || inventoryData?.inward_location,
+        supplier_batch_no: formData.supplier_batch_no || inventoryData?.supplier_batch_no,
+        self_batch_no: formData.self_batch_no || inventoryData?.self_batch_no,
+        gst: formData.gst || inventoryData?.gst,
+        discount: formData.discount || inventoryData?.discount,
+        gross_amount: formData.gross_amount || inventoryData?.gross_amount,
+        approve_grn: formData.approval || inventoryData?.approve_grn,
+        inventory_type_id: 4, // Required for quantity update - 4 = inward entries
+      } : {
+        // Material Entry fields (from ISRMInwardForm)
+        item_code: inventoryData?.item_code, // Keep existing item_code
+        quantity: formData.quantity || inventoryData?.quantity,
+        purchase_rate: inventoryData?.purchase_rate, // Keep existing purchase_rate
+        supplier_name: (() => {
+          // Find supplier name by ID
+          const supplier = suppliers.find(s => s.id === formData.supplier_id);
+          return supplier?.name || inventoryData?.supplier_name;
+        })(),
+        inward_date: formData.inward_date || inventoryData?.inward_date,
+        inward_location: (() => {
+          // Find location name by ID
+          const location = locations.find(l => l.id === formData.inward_location_id);
+          return location?.name || inventoryData?.inward_location;
+        })(),
+        supplier_batch_no: formData.supplier_batch_no || inventoryData?.supplier_batch_no,
+        self_batch_no: formData.self_batch_no || inventoryData?.self_batch_no,
+        gst: formData.gst || inventoryData?.gst,
+        discount: formData.discount || inventoryData?.discount,
+        gross_amount: formData.purchase_value || inventoryData?.gross_amount, // Map purchase_value to gross_amount
+        approve_grn: inventoryData?.approve_grn, // Keep existing approve_grn
+        inventory_type_id: 4, // Required for quantity update - 4 = inward entries
+      };
+
+      await updateInventoryEntry(Number(id), inventoryUpdateData);
+
+      // Update GRN if it exists
+      if (grnData) {
+        const grnUpdateData = {
+          grn_no: formData.grn_number,
+          grn_date: formData.grn_date,
+          purchase_order_no: formData.purchase_order_id,
+          invoice_no: grnData.invoice_no,
+          supplier_name: formData.supplier_name,
+          transporter_name: formData.transporter_name,
+          approve_grn: formData.approval,
+          inventory_id: grnData.inventory_id, // Preserve existing inventory_id
+          rejected_qty: parseInt(formData.rejected_quantity || "0"),
+          recieved_qty: parseInt(formData.received_quantity || "0"),
+          ordered_qty: parseInt(formData.ordered_quantity || "0"),
+        };
+
+        await updateGRN(grnData.id, grnUpdateData);
+      }
+
+      toast.success("Entry updated successfully");
+      
+      // Refresh the main inventory page to show updated data
+      window.dispatchEvent(new CustomEvent('inventoryUpdated', { 
+        detail: { 
+          itemTypeId: 7, 
+          action: 'update',
+          entryId: id 
+        } 
+      }));
+      
+      navigate(`/inventory-stock/packing-material`, { state: { tab: "inward_ar", refreshInward: true } });
+    } catch (error) {
+      console.error("Error updating entry:", error);
+      toast.error("Failed to update entry");
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="p-8">
+        <div className="flex items-center justify-center h-64">
+          <div className="text-lg">Loading...</div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!inventoryData) {
+    return (
+      <div className="p-8">
+        <div className="flex items-center justify-center h-64">
+          <div className="text-lg text-red-600">Entry not found</div>
+        </div>
+      </div>
+    );
+  }
+
+  // Additional check to ensure we have the required data for PO entries
+  // Only show loading if we're still fetching data and haven't encountered an error
+  // Also add a timeout to prevent infinite loading
+  
+  if (inventoryData.note === "PO_ENTRY" && loading && !loadingError && !loadingTimeout) {
+    console.log("=== PO DATA LOADING DEBUG ===");
+    console.log("inventoryData.note:", inventoryData.note);
+    console.log("purchaseOrders.length:", purchaseOrders.length);
+    console.log("poItems.length:", poItems.length);
+    console.log("purchaseOrders:", purchaseOrders);
+    console.log("poItems:", poItems);
+    console.log("grnData:", grnData);
+    console.log("loadingError:", loadingError);
+    console.log("=== END PO DATA LOADING DEBUG ===");
+    
+    return (
+      <div className="p-8">
+        <div className="flex items-center justify-center h-64">
+          <div className="text-center">
+            <div className="text-lg">Loading PO data...</div>
+            <div className="text-sm text-gray-500 mt-2">
+              Purchase Orders: {purchaseOrders.length}, PO Items: {poItems.length}
+            </div>
+            {loadingError && (
+              <div className="text-sm text-red-500 mt-2">
+                Error: {loadingError}
+              </div>
+            )}
+            <div className="text-xs text-gray-400 mt-4">
+              If this takes too long, check the console for debug information
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // If we have an error or missing PO data, show a warning but still render the form
+  if (inventoryData.note === "PO_ENTRY" && (loadingError || loadingTimeout)) {
+    console.log("=== PO DATA ERROR/TIMEOUT - RENDERING FORM WITH WARNING ===");
+    console.log("Error:", loadingError);
+    console.log("Timeout:", loadingTimeout);
+    console.log("Purchase Orders:", purchaseOrders.length);
+    console.log("PO Items:", poItems.length);
+  }
+
+  // Prepare initial form data with all prefetched data
+  console.log("=== FORM DATA PREPARATION DEBUG ===");
+  console.log("Preparing initial form data...");
+  console.log("Inventory data for form:", inventoryData);
+  console.log("Inventory note field:", inventoryData?.note);
+  console.log("Note comparison result:", inventoryData.note === "PO_ENTRY");
+  console.log("GRN data for form:", grnData);
+  console.log("PO Items for form:", poItems);
+  console.log("Purchase Orders for form:", purchaseOrders);
+  console.log("=== END FORM DATA PREPARATION DEBUG ===");
+  
+  const initialFormData = {
+    entry_type: inventoryData.note === "PO_ENTRY" ? "Select from Purchase Order" : "Select Material",
+    item_id: (() => {
+      // Find the correct item ID by matching item_code with the items array
+      const matchingItem = items.find(item => 
+        item.item_code === inventoryData.item_code || 
+        item.id === inventoryData.item_code ||
+        item.name === inventoryData.name
+      );
+      console.log("Mapping item_id for Material entry:", {
+        inventoryItemCode: inventoryData.item_code,
+        inventoryName: inventoryData.name,
+        matchingItem: matchingItem,
+        itemsLength: items.length
+      });
+      return matchingItem?.id || inventoryData.item_code || "";
+    })(),
+    name: inventoryData.name || "",
+    quantity: (inventoryData.quantity || inventoryData.inward_quantity || 0).toString(),
+    purchase_rate: (inventoryData.purchase_rate || 0).toString(),
+    supplier_name: inventoryData.supplier_name || "",
+    inward_date: inventoryData.inward_date ? new Date(inventoryData.inward_date).toISOString().slice(0, 10) : "",
+    inward_location: inventoryData.inward_location || "",
+    supplier_batch_no: inventoryData.supplier_batch_no || "",
+    self_batch_no: inventoryData.self_batch_no || "",
+    gst: inventoryData.gst?.toString() || "0",
+    discount: inventoryData.discount?.toString() || "0",
+    gross_amount: inventoryData.gross_amount?.toString() || "0",
+    // Map names to IDs for form fields
+    inward_location_id: (() => {
+      const location = locations.find(l => l.name === inventoryData.inward_location);
+      console.log("Mapping location:", inventoryData.inward_location, "to ID:", location?.id);
+      return location?.id?.toString() || "";
+    })(),
+    supplier_id: (() => {
+      // More robust supplier mapping - check multiple possible field matches
+      const norm = (s: any) => String(s ?? "").trim().toLowerCase();
+      const supplier = suppliers.find((s: any) => 
+        norm(s.name) === norm(inventoryData.supplier_name) ||
+        norm(s.company_name) === norm(inventoryData.supplier_name) ||
+        norm(s.name_of_company) === norm(inventoryData.supplier_name)
+      );
+      console.log("Mapping supplier:", inventoryData.supplier_name, "to ID:", supplier?.id);
+      console.log("Available suppliers:", suppliers.map(s => ({ id: s.id, name: s.name, company_name: s.company_name, name_of_company: s.name_of_company })));
+      return supplier?.id?.toString() || "";
+    })(),
+    purchase_value: inventoryData.gross_amount?.toString() || "0",
+    approval: inventoryData.approve_grn || "no",
+    // GRN data (if available)
+    grn_number: grnData?.grn_no || "",
+    grn_date: grnData?.grn_date ? new Date(grnData.grn_date).toISOString().slice(0, 10) : "",
+    transporter_name: grnData?.transporter_name || "",
+    ordered_quantity: grnData?.ordered_qty?.toString() || "0",
+    received_quantity: grnData?.recieved_qty?.toString() || "0",
+    rejected_quantity: grnData?.rejected_qty?.toString() || "0",
+    // Purchase Order data (if available) - get from GRN data
+    purchase_order_id: (grnData?.purchase_order_no && grnData.purchase_order_no !== "NaN" && !isNaN(Number(grnData.purchase_order_no))) ? grnData.purchase_order_no : "",
+    // Prefetched dropdown data
+    purchaseOrders: purchaseOrders,
+    poItems: poItems,
+    locations: locations,
+    suppliers: suppliers,
+    items: items,
+  };
+
+  return (
+    <div className="p-8">
+      {/* Header */}
+      <div className="flex items-center gap-4 mb-6">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => navigate(-1)}
+          className="flex items-center gap-2"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back
+        </Button>
+        <h1 className="text-2xl font-bold">Edit Entry</h1>
+      </div>
+
+      {/* Entry Type Badge */}
+      <div className="mb-6">
+        <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${
+          inventoryData.note === "PO_ENTRY" 
+            ? "bg-blue-100 text-blue-800" 
+            : "bg-green-100 text-green-800"
+        }`}>
+          {inventoryData.note === "PO_ENTRY" ? "Purchase Order Entry" : "Material Entry"}
+        </span>
+      </div>
+
+
+      {/* Form */}
+      <PurchaseOrderInwardForm
+        itemTypeId={7} // Packing Material
+        itemTypeName="Packing Material"
+        initialData={initialFormData}
+        onCancel={() => navigate(-1)}
+        onFormSubmit={handleFormSubmit}
+        isEditMode={true}
+      />
+    </div>
+  );
+}

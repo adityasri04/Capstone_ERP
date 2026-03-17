@@ -1,0 +1,18 @@
+{
+  "db": {
+    "host": "DB_HOST",
+    "port": "DB_PORT",
+    "user": "DB_USER",
+    "password": "DB_PASSWORD",
+    "database": "DB_NAME"
+  },
+  "jwt": {
+    "secret": "JWT_SECRET"
+  },
+  "email": {
+    "resend_key": "RESEND_KEY"
+  },
+  "frontend": {
+    "url": "FRONTEND_URL"
+  }
+}

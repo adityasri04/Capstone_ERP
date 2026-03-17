@@ -1,0 +1,171 @@
+import {
+  ColumnDef,
+  flexRender,
+  getCoreRowModel,
+  getFilteredRowModel,
+  getPaginationRowModel,
+  getSortedRowModel,
+  useReactTable,
+} from "@tanstack/react-table";
+
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { CirclePlus, Download } from "lucide-react";
+import { CSVLink } from "react-csv";
+import { formatDate } from "@/lib/utils";
+import { InvoiceItem } from "@/types/crm_invoice";
+import { DataTablePagination } from "../ui/table-pagination";
+
+interface InvoicePaymentTableProps<TData, TValue> {
+  columns: ColumnDef<TData, TValue>[];
+  data: TData[];
+  isLoading?: boolean;
+  onAddItem?: () => void;
+  addText?: string;
+}
+
+export function InvoicePaymentTable<TData extends InvoiceItem, TValue>({
+  columns,
+  data,
+  isLoading = false,
+  onAddItem,
+  addText,
+}: InvoicePaymentTableProps<TData, TValue>) {
+  const table = useReactTable({
+    columns,
+    data,
+    enableSorting: true,
+    enableMultiRowSelection: false,
+    enableRowSelection: true,
+    enableFilters: true,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+  });
+
+  function filterCsvData(data: any[]) {
+    const filteredData = data.map((row) => {
+      const filtered = Object.fromEntries(
+        Object.entries(row).filter(([_key, value]) => {
+          if (typeof value == "string" && value?.match("^[^-]+-[^-]+-[^-]+-[^-]+-[^-]+$")) {
+            return false;
+          }
+          return true;
+        }),
+      );
+      return filtered;
+    });
+
+    return filteredData.map((row) => {
+      const filtered = Object.fromEntries(
+        Object.entries(row).map(([key, value]) => {
+          if (
+            typeof value == "string" &&
+            value?.match(
+              "^(-?(?:[1-9][0-9]*)?[0-9]{4})-(1[0-2]|0[0-9])-(3[01]|0[1-9]|[12][0-9])T(2[0-3]|[01][0-9]):([0-5][0-9]):([0-5][0-9])(.[0-9]+)?(Z)?$",
+            )
+          ) {
+            return [key, formatDate(value as string)];
+          }
+          return [key, value];
+        }),
+      );
+      return filtered;
+    });
+  }
+
+  return (
+    <div className="pt-6">
+      <div className="flex items-center">
+        <Input
+          placeholder="Search items"
+          containerClassName="w-full"
+          onChange={(e) => table.setGlobalFilter(e.target.value)}
+        />
+        <CSVLink data={filterCsvData(data)} filename="export.csv">
+          <Button
+            variant={"outline"}
+            className="ml-4 gap-2 bg-blue-600 text-white hover:bg-blue-700 hover:text-white"
+          >
+            <Download size={16} />
+            Download
+          </Button>
+        </CSVLink>
+
+        {/* Use the parent component's onAddItem function */}
+        {onAddItem && (
+          <Button
+            variant={"outline"}
+            className="ml-4 gap-2 bg-blue-600 text-white hover:bg-blue-700 hover:text-white"
+            onClick={onAddItem}
+          >
+            <CirclePlus size={16} />
+            {addText || "Add Payment"}
+          </Button>
+        )}
+      </div>
+
+      {/* Enhanced Table */}
+      <div className="mt-8 flex items-start">
+        <div className="rounded-md border flex-1 overflow-x-auto">
+          <Table>
+            <TableHeader>
+              {table.getHeaderGroups().map((headerGroup) => (
+                <TableRow key={headerGroup.id}>
+                  {headerGroup.headers.map((header) => (
+                    <TableHead key={header.id} style={{ width: header.column.getSize() }}>
+                      {header.isPlaceholder
+                        ? null
+                        : flexRender(header.column.columnDef.header, header.getContext())}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              ))}
+            </TableHeader>
+            <TableBody>
+              {isLoading ? (
+                <TableRow>
+                  <TableCell colSpan={columns.length} className="h-24 text-center">
+                    Loading...
+                  </TableCell>
+                </TableRow>
+              ) : table.getRowModel().rows?.length ? (
+                table.getRowModel().rows.map((row) => (
+                  <TableRow key={row.id} data-state={row.getIsSelected() && "selected"}>
+                    {row.getVisibleCells().map((cell, index) => (
+                      <TableCell
+                        key={cell.id}
+                        className={index === row.getVisibleCells().length - 1 ? "cursor-default" : "cursor-pointer"}
+                      >
+                        {flexRender(cell.column.columnDef.cell, {
+                          ...cell.getContext(),
+                          // These were previously used but now we're just passing through the row data
+                        })}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              ) : (
+                <TableRow>
+                  <TableCell colSpan={columns.length} className="h-24 text-center">
+                    No results.
+                  </TableCell>
+                </TableRow>
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+      <DataTablePagination table={table} />
+    </div>
+  );
+}
